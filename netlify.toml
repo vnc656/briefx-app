@@ -1,0 +1,10 @@
+# The app lives in the briefx-app/ subfolder, not the repository root.
+# Without a base directory Netlify publishes the root, which has no index.html, so every page returns 404.
+# publish and functions are relative to the base directory.
+[build]
+  base = "briefx-app"
+  publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
