@@ -1,0 +1,100 @@
+<script id="cloud">
+(function(){
+const CL_KEY='briefx.cloud.v1';
+const ESC=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const val=sel=>{const el=document.querySelector(sel);return el?el.value:'';};
+function sess(){try{return JSON.parse(localStorage.getItem(CL_KEY)||'null');}catch(e){return null;}}
+function setSess(v){try{if(v)localStorage.setItem(CL_KEY,JSON.stringify(v));else localStorage.removeItem(CL_KEY);}catch(e){}}
+function hosted(){return location.protocol==='http:'||location.protocol==='https:';}
+function linkFor(token){return location.origin+'/share.html?t='+encodeURIComponent(token);}
+async function api(path,opt){
+  const s=sess(),h={};
+  if(opt&&opt.body)h['content-type']='application/json';
+  if(s&&s.exp>Date.now())h.authorization='Bearer '+s.token;
+  const r=await fetch('/.netlify/functions/'+path,Object.assign({method:'GET'},opt||{},{headers:h}));
+  let j={};try{j=await r.json();}catch(e){}
+  if(r.status===401)setSess(null);
+  if(!r.ok)throw new Error(j.error||('Request failed ('+r.status+').'));
+  return j;
+}
+async function identity(path,params){
+  const form=path==='token';
+  const r=await fetch('/.netlify/identity/'+path,{method:'POST',
+    headers:{'content-type':form?'application/x-www-form-urlencoded':'application/json'},
+    body:form?new URLSearchParams(params).toString():JSON.stringify(params)});
+  let j={};try{j=await r.json();}catch(e){}
+  if(!r.ok)throw new Error(j.msg||j.error_description||j.error||'Sign-in is not available on this site yet.');
+  return j;
+}
+const st=()=>S.cl||(S.cl={list:null,loading:false,msg:'',replies:{},openId:null,email:'',pass:''});
+// Keep the sign-in fields in memory while the panel redraws. The password is never written to storage.
+document.addEventListener('input',e=>{if(e.target.id==='clEmail')st().email=e.target.value;if(e.target.id==='clPass')st().pass=e.target.value;});
+
+function panel(){
+  if(!hosted())return '<div class="subcard"><h3>Cloud save</h3><p class="hint">Cloud save works on the hosted site only.</p></div>';
+  const s=sess(),c=st();
+  let h='<div class="subcard" id="clBox"><div class="row between"><h3>Cloud save and client links</h3><span class="hint">'+(s?'Signed in as <b>'+ESC(s.email)+'</b>':'Not signed in')+'</span></div>';
+  if(!s){
+    h+='<p class="hint">Sign in to keep briefs across devices. Briefs are stored on the server under your account. Mask sensitive values before you save.</p>';
+    h+='<div class="row"><input id="clEmail" type="email" placeholder="Email" aria-label="Email" autocomplete="username" value="'+ESC(c.email||'')+'"> <input id="clPass" type="password" placeholder="Password (8+ characters)" aria-label="Password" autocomplete="current-password" value="'+ESC(c.pass||'')+'"> <button class="btn primary sm" data-cl="in">Sign in</button> <button class="btn sm" data-cl="up">Create account</button></div>';
+  }else{
+    h+='<div class="row"><button class="btn primary sm" data-cl="save">Save current brief to cloud</button> <button class="btn sm" data-cl="refresh">Refresh list</button> <button class="btn sm" data-cl="out">Sign out</button></div>';
+    if(c.list===null&&!c.loading){c.loading=true;api('briefs').then(j=>{c.list=j.briefs;c.loading=false;render();}).catch(e=>{c.msg=e.message;c.list=[];c.loading=false;render();});}
+    if(c.list===null)h+='<p class="hint">Loading your cloud briefs…</p>';
+    else if(!c.list.length)h+='<p class="hint">No cloud briefs yet.</p>';
+    else{
+      h+='<table>'+c.list.map(b=>{
+        const link=b.share?linkFor(b.share):'';
+        let row='<tr><td><b>'+ESC(b.name)+'</b><br><span class="hint">'+new Date(b.at).toLocaleString()+(b.share?' · client link on':'')+'</span></td><td style="text-align:right;white-space:nowrap">'
+          +'<button class="btn sm" data-cl="open" data-id="'+ESC(b.id)+'">Open</button> ';
+        row+=b.share?'<button class="btn sm" data-cl="copy" data-link="'+ESC(link)+'">Copy client link</button> <button class="btn sm" data-cl="replies" data-id="'+ESC(b.id)+'">Replies</button> <button class="btn sm" data-cl="revoke" data-id="'+ESC(b.id)+'">Turn off link</button> '
+          :'<button class="btn sm" data-cl="share" data-id="'+ESC(b.id)+'">Create client link</button> ';
+        row+='<button class="btn sm" data-cl="del" data-id="'+ESC(b.id)+'">Delete</button></td></tr>';
+        if(c.replies[b.id]){
+          row+='<tr><td colspan="2">'+(c.replies[b.id].length?c.replies[b.id].map(r=>'<div class="reply"><b>'+ESC(r.name)+'</b> <span class="hint">'+new Date(r.at).toLocaleString()+'</span><br>'+ESC(r.text)+'</div>').join(''):'<p class="hint">No replies yet.</p>')+'</td></tr>';
+        }
+        return row;}).join('')+'</table>';
+    }
+  }
+  if(c.msg)h+='<p class="hint" role="status">'+ESC(c.msg)+'</p>';
+  h+='<p class="hint">A client link shows the version you last saved, and anyone with the link can read it and reply. It cannot be used to edit the brief.</p></div>';
+  return h;
+}
+
+const _savedView=VIEWS.saved;
+VIEWS.saved=function(){return _savedView.apply(this,arguments)+panel();};
+
+document.addEventListener('click',async e=>{
+  const b=e.target.closest&&e.target.closest('[data-cl]');if(!b)return;
+  const act=b.dataset.cl,c=st(),id=b.dataset.id;
+  try{
+    if(act==='in'){const email=(c.email||'').trim();
+      const r=await identity('token',{grant_type:'password',username:email,password:c.pass});
+      setSess({token:r.access_token,email,exp:Date.now()+(r.expires_in||3600)*1000-60000});
+      c.pass='';c.list=null;c.msg='Signed in.';}
+    else if(act==='up'){await identity('signup',{email:(c.email||'').trim(),password:c.pass});c.msg='Account created. If email confirmation is on, confirm your email, then sign in.';}
+    else if(act==='out'){setSess(null);c.list=null;c.replies={};c.pass='';c.msg='Signed out.';}
+    else if(act==='refresh'){c.list=null;}
+    else if(act==='save'){
+      if(!S.res){toast('Analyse a request first');return;}
+      if(S.p2&&S.p2.privacy){toast('Privacy mode is on: turn it off to save to the cloud');return;}
+      if(p2Sens(S.text).length){toast('Mask sensitive values first (Advanced tab, section 5)');return;}
+      const name=trunc(S.text.replace(/\s+/g,' ').trim(),48)||'Untitled brief';
+      const md='# '+name+'\n\nOriginal request: "'+S.text+'"\n\n'+briefText();
+      await api('briefs',{method:'PUT',body:JSON.stringify({id:c.openId||undefined,name,text:S.text,markdown:md})});
+      c.msg='Saved to cloud.';c.list=null;}
+    else if(act==='open'){const rec=(c.list||[]).find(x=>x.id===id);if(!rec)return;
+      $('#req').value=rec.text;S.text=rec.text;c.openId=rec.id;await runAnalysis();c.msg='Opened: '+rec.name;}
+    else if(act==='share'){const j=await api('briefs?share='+encodeURIComponent(id),{method:'POST'});
+      const rec=c.list.find(x=>x.id===id);if(rec)rec.share=j.token;c.msg='Client link created. Copy it and send it to the client.';}
+    else if(act==='copy'){try{await navigator.clipboard.writeText(b.dataset.link);toast('Client link copied');}catch(err){c.msg='Copy failed. Select the link and copy it manually: '+b.dataset.link;}}
+    else if(act==='revoke'){await api('briefs?share='+encodeURIComponent(id),{method:'DELETE'});
+      const rec=c.list.find(x=>x.id===id);if(rec)rec.share=null;delete c.replies[id];c.msg='Client link turned off.';}
+    else if(act==='replies'){const j=await api('briefs?replies='+encodeURIComponent(id));c.replies[id]=j.replies;}
+    else if(act==='del'){if(!confirm('Delete this brief and its client link and replies?'))return;
+      await api('briefs?id='+encodeURIComponent(id),{method:'DELETE'});if(c.openId===id)c.openId=null;c.list=null;c.msg='Deleted.';}
+  }catch(err){c.msg=err.message;}
+  render();
+});
+})();
+</script>
