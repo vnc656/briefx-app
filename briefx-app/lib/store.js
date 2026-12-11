@@ -29,7 +29,12 @@ async function call(method, path, body, extraHeaders) {
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!r.ok) throw new Error('Storage request failed (' + r.status + ')');
+  if (!r.ok) {
+    // Logged to the Netlify function log so the real cause is visible. The key is never included.
+    const detail = await r.text().catch(() => '');
+    console.error('Supabase ' + method + ' ' + path.split('?')[0] + ' failed: ' + r.status + ' ' + detail.slice(0, 300));
+    throw new Error('Storage request failed (' + r.status + ')');
+  }
   const text = await r.text();
   return text ? JSON.parse(text) : null;
 }
