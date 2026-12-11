@@ -1,0 +1,9 @@
+{
+  "name": "briefx-round3",
+  "version": "1.0.0",
+  "private": true,
+  "description": "briefX saved briefs (Netlify Identity + Blobs) and read-only client links",
+  "dependencies": {
+    "@netlify/blobs": "11.1.10"
+  }
+}
