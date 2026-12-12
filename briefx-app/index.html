@@ -380,6 +380,7 @@ const TL=[
 ];
 const NUMX={'ஒன்று':1,'ஒரு':1,'இரண்டு':2,'மூன்று':3,'நான்கு':4,'ஐந்து':5,'ஆறு':6,'ஏழு':7,'எட்டு':8,'ஒன்பது':9,'பத்து':10,'एक':1,'दो':2,'तीन':3,'चार':4,'पाँच':5,'पांच':5,'छह':6,'छः':6,'सात':7,'आठ':8,'नौ':9,'दस':10,'पंद्रह':15,'बीस':20};
 TL.push(new RegExp('(?:'+Object.keys(NUMX).sort((a,b)=>b.length-a.length).join('|')+')\\s*(?:நாட்களில்|நாட்கள்|நாளில்|நாள்|வாரங்களில்|வாரங்கள்|வாரத்தில்|வாரம்|மாதங்களில்|மாதத்தில்|மாதம்|दिनों|दिन|हफ्तों|हफ्ते|सप्ताह|महीनों|महीने)','gu'));
+TL.push(/\b(?:deadline|due|finish(?:ed)?|complete[d]?|ready|deliver(?:y)?|needed|need it)\s*(?:date|is|will be|should be|:|-)?\s*(?:in\s+)?\d+\s*(?:days?|weeks?|months?)\b/giu);
 const COMM_RE=/\b(?:pay (?:later|after)|payment after|will pay after|pay once (?:it'?s|it is) done|no advance|without (?:an )?advance|for exposure|free of cost|free for now|test project|trial project|just (?:a )?small change|small change|quick change|should be (?:easy|quick)|no need (?:for|of) (?:a )?(?:contract|agreement)|verbal agreement)\b/giu;
 const SELL_RE=/\bsell(?:ing)?\b[^.!?\n]{0,40}?\bonline\b/giu;
 const RISK_RE=/\b(?:just\s+)?(?:like|similar to|same as|clone of)\s+(?:amazon|flipkart|uber|ola|swiggy|zomato|instagram|facebook|netflix|airbnb|myntra|zepto|whatsapp|paytm|youtube)\b|\bunlimited\b|\ball (?:the )?features\b|\beverything\b|\b24\/7\b|सब\s*कुछ|सबकुछ|எல்லாமே|எல்லா வசதிகளும்/giu;
@@ -573,6 +574,23 @@ function analyze(text,opts){
   if(flags.loginConflict)conflict('login is both requested and ruled out ("'+text.slice(flags.loginConflict.a.s,flags.loginConflict.a.e)+'")',[flags.loginConflict.a,flags.loginConflict.b]);
   {const sp=first(SINGLEPAGE_RE,text);const pg=cand.filter(f=>f.cat==='Page').length;
    if(sp&&(ecom||pg>=3))conflict('a single-page site is requested but '+(ecom?'e-commerce needs several pages':pg+' separate pages are listed'),[sp]);}
+
+  /* round 3: feasibility and contradiction rules */
+  const feas=(desc,spans)=>{conflicts++;add({state:'unclear',cat:'Conflict',key:'feasibility',title:'Feasibility risk',desc,spans,qk:'conflict',pri:'high',note:desc[0].toUpperCase()+desc.slice(1)+'. Agree what moves to a later version, or what the deadline or budget should be.'});};
+  const nfeat=cand.filter(f=>f.cat==='Feature'&&f.state==='confirmed'&&f.key!=='loginmethod'&&f.key!=='login').length;
+  {const tl=cand.filter(f=>f.cat==='Timeline'&&f.state==='confirmed'&&f.val).map(f=>({f,d:deadlineDays(f.val.trim())})).filter(x=>x.d!=null);
+   if(tl.length&&Math.min(...tl.map(x=>x.d))<=14&&(ecom||nfeat>=6)){const x=tl.reduce((a,b)=>b.d<a.d?b:a);const ft=cand.find(f=>f.cat==='Feature'&&f.state==='confirmed');
+     feas('a deadline of '+x.d+' days ("'+x.f.val.trim()+'") is given for '+(ecom?'an e-commerce site':'a scope')+' with '+nfeat+' features',[x.f.spans[0]].concat(ft?[ft.spans[0]]:[]));}}
+  {const bf=cand.find(f=>f.cat==='Budget'&&f.state==='confirmed'&&f.val);
+   if(bf&&ecom&&nfeat>=5){const a=parseAmount(bf.val),usd=/\$|usd|dollar/i.test(bf.val);
+     if(a!=null&&(usd?a<300:a<15000))feas('a budget of '+bf.val.trim()+' is given for an e-commerce site with '+nfeat+' features',[bf.spans[0]]);}}
+  {const offl=first(/\b(?:offline|without (?:an? )?internet|no internet)\b/giu,text),rt=first(/\b(?:real[- ]?time|live sync|cloud sync|sync(?:s|ed)? across devices)\b/giu,text);
+   if(offl&&rt)conflict('the request asks for offline use ("'+offl.t+'") and also real-time or cloud sync ("'+rt.t+'")',[offl,rt]);}
+  {const pay=cand.find(f=>f.state==='confirmed'&&f.cat==='Integration'&&/^Payment option/.test(f.title||''));
+   const fr=first(/\b(?:for free|free of cost|at no cost|no charge|completely free|100% free)\b/giu,text);
+   const np=first(/\b(?:no|without|not)\s+(?:any\s+)?(?:online\s+)?payments?\b|\bcash on delivery only\b/giu,text);
+   if(pay&&fr)conflict('the work should be free ("'+fr.t+'") but payment is also requested ("'+pay.title.replace('Payment option: ','')+'")',[fr,pay.spans[0]]);
+   if(pay&&np)conflict('payment is requested ("'+pay.title.replace('Payment option: ','')+'") but the request also rules it out ("'+np.t+'")',[pay.spans[0],np]);}
 
   {const noLogin=!!first(NOLOGIN_RE,text);
    for(const d of DEPS){if(d.lack==='login'&&noLogin)continue;const nf=cand.find(f=>f.state==='confirmed'&&f.cat==='Feature'&&f.key===d.need);
@@ -810,6 +828,24 @@ TESTS.push(
  {name:'Pasted LLM JSON goes through the verifier',input:'Need a blog for my bakery. Make it professional.',custom:()=>{const t='Need a blog for my bakery. Make it professional.';
   const items=normLlm([{state:'confirmed',cat:'feature',text:'Wishlist',evidence:'wishlist'},{state:'confirmed',cat:'users',text:'Target users: bakery',evidence:'bakery'},{state:'confirmed',cat:'feature',text:'Blog',evidence:'blog'}]);const r=analyze(t,{llmItems:items});
   return [['Lower-case categories are normalised',items[1].cat==='Users'],['Invented "wishlist" is rejected and listed',r.rejected.length===1&&/wishlist/i.test(r.rejected[0].title)],['Supported "bakery" claim is kept and tagged AI',r.findings.some(f=>f.ai&&/bakery/.test(f.title))],['Duplicate of a rule-engine finding is not added twice',r.findings.filter(f=>/blog/i.test(f.title)).length===1]];}}
+);
+TESTS.push(
+ {name:'Feasibility and conflict rules (round 3)',input:'Build an online shop with product catalogue, cart, payment gateway, login, admin panel, blog, reviews and search. Deadline 2 weeks. Budget ₹12,000.',custom:()=>{
+  const cf=t=>analyze(t).findings.filter(f=>f.cat==='Conflict');
+  const short=cf('Build an online shop with product catalogue, cart, payment gateway, login, admin panel, blog, reviews and search. Deadline 2 weeks. Budget ₹12,000.');
+  const relaxed=cf('I need a simple online shop with product catalogue and cart. Payment by UPI and card. Deadline is 2 months. Budget ₹60,000.');
+  const two=cf('Please build a booking website. Deadline 3 weeks. Actually we need it by 10 February 2027.');
+  const off=cf('Build an offline attendance app that works without internet and also gives real-time cloud sync across devices.');
+  const free=cf('Build an online shop for free, and we want card payments through Razorpay.');
+  return [
+   ['Flags a 2-week deadline for a large e-commerce scope',short.some(f=>f.key==='feasibility'&&/deadline of 14 days/.test(f.desc))],
+   ['Flags a budget far below an e-commerce scope',short.some(f=>f.key==='feasibility'&&/budget of ₹12,000/.test(f.desc))],
+   ['Catches two different deadlines (deadline phrase now extracted)',two.some(f=>/two different deadlines/.test(f.desc))],
+   ['Catches offline use combined with real-time sync',off.some(f=>/offline use/.test(f.desc))],
+   ['Catches "free" combined with payment',free.some(f=>/should be free/.test(f.desc))],
+   ['Does not flag a realistic brief (2 months, ₹60,000)',relaxed.length===0],
+   ['Every conflict quotes the client\'s own words',[...short,...two,...off,...free].every(f=>f.spans.every(sp=>sp.e>sp.s))]
+  ];}}
 );
 function runTests(){return TESTS.map(t=>{if(t.custom){let checks;try{checks=t.custom();}catch(e){checks=[['Ran without error: '+e.message,false]];}return {name:t.name,input:t.input,checks};}const s=SAMPLES.find(x=>x.id===t.sample);let checks;try{checks=t.checks(analyze(s.text));}catch(e){checks=[['Ran without error: '+e.message,false]];}return {name:t.name,input:s.text,checks};});}
 </script>
